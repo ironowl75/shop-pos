@@ -1,0 +1,12 @@
+services:
+  shop-pos:
+    build: .
+    image: shop-pos:latest
+    container_name: shop-pos
+    restart: unless-stopped
+    ports:
+      - "${SHOP_PORT:-8000}:8000"  # VPN only: reach it as http://<vpn-ip>:8000 — do NOT port-forward this on your router
+    environment:
+      DATABASE_PATH: /data/shop.db
+    volumes:
+      - ./data:/data   # all your data lives here — back up this folder

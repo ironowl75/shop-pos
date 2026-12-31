@@ -1,0 +1,23 @@
+# Portainer stack for Shop POS on umbrelOS.
+# Use this file (not docker-compose.yml) inside Portainer:
+#   Stacks -> + Create stack -> Repository (or upload this file)
+#   -> point it at the repo containing this file, reference: portainer-stack.yml
+# Named volume only: Umbrel warns bind mounts (./data) are lost when
+# Portainer restarts/updates. Your database lives in the shop-pos-data volume.
+services:
+  shop-pos:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: shop-pos:latest
+    container_name: shop-pos
+    restart: unless-stopped
+    ports:
+      - "${SHOP_PORT:-8000}:8000"
+    environment:
+      DATABASE_PATH: /data/shop.db
+    volumes:
+      - shop-pos-data:/data
+
+volumes:
+  shop-pos-data:

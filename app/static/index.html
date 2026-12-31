@@ -1,0 +1,138 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shop POS</title><style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f4f4f2;color:#222}
+header{background:#1e3a34;color:#fff;padding:12px 16px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+header b{font-size:20px} nav button{margin-right:6px;padding:8px 12px;border:0;border-radius:6px;cursor:pointer}
+.active{background:#f2b544!important} .card{background:#fff;border-radius:10px;padding:14px;margin:12px;box-shadow:0 1px 4px #0001}
+.grid{display:grid;grid-template-columns:1fr 380px;gap:0} @media(max-width:900px){.grid{grid-template-columns:1fr}}
+input,select,button{padding:8px;border-radius:6px;border:1px solid #bbb} button.primary{background:#1e3a34;color:#fff;border-color:#1e3a34}
+button.bundle{background:#fff3cd;border:1px solid #e0a800;width:100%;text-align:left;margin:6px 0}
+.low{color:#b91c1c;font-weight:700} .ok{color:#15803d} .muted{color:#666;font-size:13px}
+table{width:100%;border-collapse:collapse} td,th{padding:7px;border-bottom:1px solid #eee;text-align:left}
+.tab{display:none}.tab.on{display:block} .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+#cart{position:sticky;top:0} .pill{background:#eee;border-radius:999px;padding:2px 8px;font-size:12px}
+#login{position:fixed;inset:0;background:#1e3a34;display:flex;align-items:center;justify-content:center;z-index:9}
+#login .box{background:#fff;border-radius:12px;padding:28px;width:min(360px,90vw);text-align:center}
+#login input{width:100%;box-sizing:border-box;margin:6px 0;padding:12px;font-size:18px;text-align:center;letter-spacing:4px}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.pad button{padding:16px;font-size:20px;cursor:pointer}
+</style></head><body>
+<div id="login" style="display:none"><div class="box">
+<h2 id="loginTitle">🔒 Unlock Shop POS</h2><p class="muted" id="loginHint">Enter your PIN</p>
+<input id="lu" placeholder="Username" autocomplete="username" style="letter-spacing:0;text-align:left">
+<input id="lp" type="password" inputmode="numeric" placeholder="PIN" autocomplete="current-password">
+<div class="pad" id="pad">
+<button onclick="pinKey('1')">1</button><button onclick="pinKey('2')">2</button><button onclick="pinKey('3')">3</button>
+<button onclick="pinKey('4')">4</button><button onclick="pinKey('5')">5</button><button onclick="pinKey('6')">6</button>
+<button onclick="pinKey('7')">7</button><button onclick="pinKey('8')">8</button><button onclick="pinKey('9')">9</button>
+<button onclick="pinKey('clr')">C</button><button onclick="pinKey('0')">0</button><button onclick="doLogin()">✓</button>
+</div><p id="loginErr" class="low"></p></div></div>
+<script>
+let SETUP=false;
+function pinKey(k){const el=$('lp');el.value=k==='clr'?'':el.value+k;if(el.value.length>=4&&k!=='clr')setTimeout(doLogin,150)}
+async function doLogin(){const ep=SETUP?'/api/auth/setup':'/api/auth/login';
+const body=SETUP?{username:$('lu').value.trim(),pin:$('lp').value}:{username:$('lu').value.trim(),pin:$('lp').value};
+try{const r=await api(ep,{method:'POST',body:JSON.stringify(body)});localStorage.setItem('token',r.token);localStorage.setItem('user',JSON.stringify(r.user));
+$('login').style.display='none';$('whoami').textContent=r.user.username+' ('+r.user.role+')';$('loginErr').textContent='';refresh();}
+catch(e){$('loginErr').textContent='Wrong PIN / username, or PIN must be 4–8 digits.';$('lp').value='';$('lp').focus()}}
+async function boot(){let st={setup_required:false};try{st=await api('/api/auth/status')}catch(e){}
+SETUP=st.setup_required;$('loginTitle').textContent=SETUP?'👋 First setup':'🔒 Unlock Shop POS';
+$('loginHint').textContent=SETUP?'Create the owner account — pick a username and a 4–8 digit PIN.':'Enter your PIN to unlock';
+$('lu').disabled=false;try{$('lu').value=JSON.parse(localStorage.getItem('user')||'null')?.username||''}catch(e){}
+if(localStorage.getItem('token')){try{const u=await api('/api/auth/me');$('whoami').textContent=u.username+' ('+u.role+')';refresh();return}catch(e){localStorage.removeItem('token')}}
+$('login').style.display='flex';$('lp').focus()}
+function logout(){localStorage.removeItem('token');location.reload()}
+</script>
+<header><b>🏪 Shop POS</b><nav>
+<button class="active" data-tab="pos">POS</button><button data-tab="inventory">Inventory</button>
+<button data-tab="bundles">Bundles</button><button data-tab="customers">Customers</button><button data-tab="sales">Sales</button></nav>
+<span id="summary" class="muted"></span><span style="flex:1"></span><span id="whoami" class="muted"></span>
+<button onclick="seed()">Seed demo data</button><button onclick="logout()">🔒 Lock</button></header>
+
+<!-- POS -->
+<section id="pos" class="tab on"><div class="grid">
+<div><div class="card"><h3>Search / scan barcode</h3>
+<input id="q" style="width:90%" placeholder="Type name, SKU, or scan barcode…" oninput="renderCatalog()">
+<div id="catalog"></div></div>
+<div class="card"><h3>Bundle deals — one tap</h3><div id="bundles"></div></div></div>
+<div class="card" id="cart"><h3>Cart</h3>
+<div class="row"><label>Customer <select id="customer"><option value="">Walk-in</option></select></label>
+<label>Payment <select id="payment"><option>cash</option><option>card</option><option>other</option></select></label></div>
+<div id="lines"></div><p id="totals"></p><button class="primary" style="width:100%" onclick="checkout()">Complete sale</button>
+<p class="muted">Bundle lines show savings vs. buying separately. Stock is checked server-side.</p></div>
+</div></section>
+
+<!-- Inventory -->
+<section id="inventory" class="tab"><div class="card"><h3>Inventory</h3>
+<div class="row"><input id="pn" placeholder="Product name"><input id="pcat" placeholder="Category">
+<input id="pth" type="number" value="5" style="width:80px" title="Low-stock threshold"><button onclick="addProduct()">+ Product</button></div>
+<div id="products"></div></div></section>
+
+<!-- Bundles -->
+<section id="bundles" class="tab"><div class="card"><h3>Create bundle</h3>
+<input id="bn" placeholder="Bundle name e.g. Trio Tee Bundle"><input id="bp" type="number" placeholder="Bundle price $ (e.g. 40.00)">
+<p class="muted">Pick variants + qty, then Add to bundle.</p><div id="bundlePicker"></div>
+<div class="row" id="bundleSelected"></div><button class="primary" onclick="createBundle()">Create bundle</button></div></section>
+
+<!-- Customers -->
+<section id="customers" class="tab"><div class="card"><h3>Customers</h3>
+<div class="row"><input id="cn" placeholder="Name"><input id="ce" placeholder="Email"><input id="cph" placeholder="Phone">
+<button onclick="addCustomer()">+ Customer</button></div><div id="custList"></div></div></section>
+
+<!-- Sales -->
+<section id="sales" class="tab"><div class="card"><h3>Recent sales</h3><div id="salesList"></div></div></section>
+
+<script>
+let catalog=[], bundles=[], cart=[], bundleSel={};
+const $=id=>document.getElementById(id), money=c=>'$'+(c/100).toFixed(2);
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.classList.remove('active'));b.classList.add('active');
+document.querySelectorAll('.tab').forEach(t=>t.classList.remove('on'));$(b.dataset.tab).classList.add('on');refresh();});
+async function api(p,o={}){const r=await fetch(p,{headers:{'Content-Type':'application/json',...(localStorage.getItem('token')?{'Authorization':'Bearer '+localStorage.getItem('token')}:{})},...o});
+if(r.status===401&&!p.includes('/api/auth/')){localStorage.removeItem('token');location.reload();throw new Error('locked')}
+if(!r.ok)throw new Error(await r.text());return r.json();}
+function renderCatalog(){const q=$('q').value.toLowerCase();
+$('catalog').innerHTML=catalog.filter(v=>!q||[v.barcode,v.sku,v.product_name,v.name].join(' ').toLowerCase().includes(q)).map(v=>
+`<div class="row"><span style="flex:1"><b>${v.product_name}</b> ${v.name} <span class="pill">${v.sku||''} ${v.barcode?'· '+v.barcode:''}</span>
+<span class="${v.low_stock?'low':'ok'}">${v.stock} in stock</span></span><b>${money(v.price_cents)}</b>
+<button onclick="addLine({variant_id:${v.id},qty:1})" ${v.stock<1?'disabled':''}>+ Add</button></div>`).join('')||'<p class="muted">No matches.</p>'}
+function renderBundles(){$('bundles').innerHTML=bundles.map(b=>`<button class="bundle" onclick="addLine({bundle_id:${b.id},qty:1})">
+<b>${b.name}</b> — ${money(b.price_cents)} <span class="muted">(${b.items.map(i=>i.qty+'× '+i.name).join(', ')})</span>
+${b.savings_cents?`<span class="ok"> Save ${money(b.savings_cents)} vs ${money(b.regular_total_cents)}</span>`:''}</button>`).join('')||'<p class="muted">No bundles yet — create one in Bundles.</p>'}
+function addLine(l){const k=l.variant_id||'b'+l.bundle_id;const ex=cart.find(x=>x._k===k);if(ex)ex.qty++;else cart.push({...l,_k:k});renderCart()}
+function renderCart(){$('lines').innerHTML=cart.map((l,i)=>{let label,price,note='';
+if(l.bundle_id){const b=bundles.find(x=>x.id===l.bundle_id);label=b.name;price=b.price_cents;note=b.savings_cents?`save ${money(b.savings_cents*l.qty)}`:''}
+else{const v=catalog.find(x=>x.id===l.variant_id);label=v.product_name+' '+v.name;price=v.price_cents}
+return `<div class="row"><span style="flex:1">${label} ${note?`<span class="ok">${note}</span>`:''}</span>${money(price*l.qty)}
+<button onclick="cart[${i}].qty--; if(cart[${i}].qty<1)cart.splice(${i},1);renderCart()">−</button><b>${l.qty}</b>
+<button onclick="cart[${i}].qty++;renderCart()">+</button><button onclick="cart.splice(${i},1);renderCart()">✕</button></div>`}).join('')||'<p class="muted">Cart is empty.</p>';
+let tot=0,sav=0;cart.forEach(l=>{if(l.bundle_id){const b=bundles.find(x=>x.id===l.bundle_id);tot+=b.price_cents*l.qty;sav+=(b.regular_total_cents-b.price_cents)*l.qty}else{const v=catalog.find(x=>x.id===l.variant_id);if(v)tot+=v.price_cents*l.qty}});
+$('totals').innerHTML=`<b>Total: ${money(tot)}</b> ${sav?`· <span class="ok">Bundle savings: ${money(sav)}</span>`:''}`}
+async function checkout(){if(!cart.length)return alert('Cart is empty');try{const s=await api('/api/sales',{method:'POST',body:JSON.stringify({customer_id:$('customer').value||null,payment:$('payment').value,items:cart.map(({_k,...r})=>r)})});
+cart=[];renderCart();refresh();alert('Sale #'+s.id+' — '+money(s.total_cents)+' ✓');}catch(e){alert('Sale failed: '+e.message)}}
+async function refresh(){try{catalog=await api('/api/search');bundles=await api('/api/bundles');renderCatalog();renderBundles();renderCart();
+$('summary').textContent='';const sm=await api('/api/reports/summary');$('summary').textContent=`Today: ${money(sm.today.revenue_cents)} (${sm.today.sales} sales) · ${sm.low_stock_count} low-stock`;
+const cs=await api('/api/customers');$('customer').innerHTML='<option value="">Walk-in</option>'+cs.map(c=>`<option value="${c.id}">${c.name}</option>`).join('');
+$('custList').innerHTML=cs.map(c=>`<div class="row">${c.name} <span class="muted">${c.email} ${c.phone}</span></div>`).join('')||'<p class="muted">No customers yet.</p>';
+const prods=await api('/api/products');$('products').innerHTML=prods.map(p=>`<h4>${p.name} <span class="muted">${p.category} · total ${p.total_stock}</span></h4>
+${p.variants.map(v=>`<div class="row"><span style="flex:1">${v.name||'(no size)'} · ${v.sku||''} ${v.barcode?'· '+v.barcode:''} · ${money(v.price_cents)} · <span class="${v.low_stock?'low':'ok'}">${v.stock} in stock</span></span>
+<button onclick="adjStock(${v.id},1)">+1</button><button onclick="adjStock(${v.id},-1)">−1</button>
+<button onclick="adjStock(${v.id},10)">+10</button>
+<button onclick="editVariant(${v.id})">Edit price/barcode</button></div>`).join('')}
+<div class="row"><input id="vn-${p.id}" placeholder="Variant e.g. Small"><input id="vsku-${p.id}" placeholder="SKU"><input id="vbc-${p.id}" placeholder="Barcode">
+<input id="vpr-${p.id}" type="number" step="0.01" placeholder="Price $"><input id="vst-${p.id}" type="number" value="0" placeholder="Stock">
+<button onclick="addVariant(${p.id})">+ Variant</button></div>`).join('')||'<p class="muted">No products yet.</p>';
+$('bundlePicker').innerHTML=catalog.map(v=>`<label style="display:inline-block;margin:4px"><input type="checkbox" onchange="toggleBundle(${v.id},this.checked)"> ${v.product_name} ${v.name} ${money(v.price_cents)}</label>`).join('');
+renderBundleSel();const sales=await api('/api/sales');$('salesList').innerHTML=sales.map(s=>`<div class="row"><span style="flex:1">#${s.id} · ${s.customer_name||'Walk-in'} · ${s.payment} · ${s.created_at}</span><b>${money(s.total_cents)}</b><a href="/api/sales/${s.id}/receipt.pdf" target="_blank">PDF receipt</a></div>`).join('')||'<p class="muted">No sales yet.</p>';
+}catch(e){console.error(e)}}
+async function adjStock(id,d){try{await api(`/api/variants/${id}/stock`,{method:'POST',body:JSON.stringify({delta:d})});refresh()}catch(e){alert(e.message)}}
+async function addProduct(){await api('/api/products',{method:'POST',body:JSON.stringify({name:$('pn').value,category:$('pcat').value,low_stock_threshold:+$('pth').value||5})});refresh()}
+async function addVariant(pid){const price=Math.round(parseFloat($('vpr-'+pid).value)*100);await api(`/api/products/${pid}/variants`,{method:'POST',body:JSON.stringify({name:$('vn-'+pid).value,sku:$('vsku-'+pid).value||null,barcode:$('vbc-'+pid).value||null,price_cents:price,stock:+$('vst-'+pid).value||0})});refresh()}
+async function editVariant(id){const price=prompt('New price in dollars (blank=keep):');const bc=prompt('New barcode (blank=keep):');const body={};if(price)body.price_cents=Math.round(parseFloat(price)*100);if(bc)body.barcode=bc;if(Object.keys(body).length)await api(`/api/variants/${id}`,{method:'PATCH',body:JSON.stringify(body)});refresh()}
+async function addCustomer(){await api('/api/customers',{method:'POST',body:JSON.stringify({name:$('cn').value,email:$('ce').value,phone:$('cph').value})});refresh()}
+function toggleBundle(id,on){on?bundleSel[id]=1:delete bundleSel[id];renderBundleSel()}
+function renderBundleSel(){$('bundleSelected').innerHTML=Object.entries(bundleSel).map(([id,q])=>{const v=catalog.find(x=>x.id==id);return `<span class="pill">${v?v.product_name+' '+v.name:id}: <button onclick="bundleSel[${id}]--;if(!bundleSel[${id]])delete bundleSel[${id}];renderBundleSel()">−</button> ${q} <button onclick="bundleSel[${id}]++;renderBundleSel()">+</button></span>`}).join('')||'<span class="muted">None selected.</span>'}
+async function createBundle(){const items=Object.entries(bundleSel).map(([variant_id,qty])=>({variant_id:+variant_id,qty}));
+await api('/api/bundles',{method:'POST',body:JSON.stringify({name:$('bn').value,price_cents:Math.round(parseFloat($('bp').value)*100),items})});bundleSel={};refresh();alert('Bundle created — it appears on the POS.')}
+async function seed(){await api('/api/seed',{method:'POST'});refresh()}
+boot();
+</script></body></html>
